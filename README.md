@@ -1,5 +1,6 @@
-# bold-versions-duckdb
+# BOLD versions DuckDB 
 
+Parsing the BOLD data packages to look for changes between snapshots.
 
 ## Packages
 

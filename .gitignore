@@ -3,6 +3,9 @@ snapshots/*.tar.gz
 parquet/*.parquet
 tmp/
 
+# Generated output
+results/
+
 # DuckDB databases
 *.duckdb
 *.duckdb.wal
