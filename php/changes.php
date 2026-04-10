@@ -121,17 +121,74 @@ function possible_synonyms($name1, $name2)
 }
 
 //----------------------------------------------------------------------------------------
+// Parse lat/lon from BOLD's "[lat, lon]" coord string.
+// Returns array(lat, lon) or null if unparseable.
+function parse_coord($coord)
+{
+    if ($coord !== null && preg_match('/\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]/', $coord, $m)) {
+        return array(floatval($m[1]), floatval($m[2]));
+    }
+    return null;
+}
+
+//----------------------------------------------------------------------------------------
+// Haversine distance between two lat/lon points, in kilometres.
+function haversine_km($lat1, $lon1, $lat2, $lon2)
+{
+    $R = 6371.0;
+    $dLat = deg2rad($lat2 - $lat1);
+    $dLon = deg2rad($lon2 - $lon1);
+    $a = sin($dLat / 2) * sin($dLat / 2) +
+         cos(deg2rad($lat1)) * cos(deg2rad($lat2)) *
+         sin($dLon / 2) * sin($dLon / 2);
+    $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
+    return $R * $c;
+}
+
+//----------------------------------------------------------------------------------------
+// Classify a coordinate change. Returns an action string:
+//   'refine coord'  — small shift (< 10 km), likely precision improvement
+//   'edit coord'    — moderate shift (10-100 km), likely correction
+//   'replace coord' — large shift (> 100 km), likely a different locality
+function classify_coord_change($from_coord, $to_coord)
+{
+    $from_ll = parse_coord($from_coord);
+    $to_ll   = parse_coord($to_coord);
+
+    if ($from_ll === null || $to_ll === null) {
+        return 'replace coord';
+    }
+
+    $dist = haversine_km($from_ll[0], $from_ll[1], $to_ll[0], $to_ll[1]);
+
+    if ($dist < 10) {
+        return 'refine coord';
+    } elseif ($dist < 100) {
+        return 'edit coord';
+    } else {
+        return 'replace coord';
+    }
+}
+
+//----------------------------------------------------------------------------------------
 // Classify a single field change. Returns an operation array with keys:
 //   action, from, to
 // or null if no change detected.
 //
-// $field is one of: 'bin_uri', 'identification', 'identified_by'
+// $field: 'bin_uri', 'identification', 'identified_by', 'coord',
+//         'country/ocean', 'site'
 // $from_val and $to_val may be null/empty strings (treated as absent).
 function classify_field_change($field, $from_val, $to_val)
 {
     // Normalize empty strings and "None" to null
     if ($from_val === '' || $from_val === 'None') $from_val = null;
     if ($to_val === '' || $to_val === 'None') $to_val = null;
+
+    // Normalize coord "[None, None]" to null
+    if ($field === 'coord') {
+        if ($from_val === '[None, None]' || $from_val === '[, ]') $from_val = null;
+        if ($to_val === '[None, None]' || $to_val === '[, ]') $to_val = null;
+    }
 
     // No change
     if ($from_val === $to_val) {
@@ -172,6 +229,27 @@ function classify_field_change($field, $from_val, $to_val)
                 $op['action'] = 'replace bin';
                 break;
 
+            case 'coord':
+                $op['action'] = classify_coord_change($from_val, $to_val);
+                break;
+
+            case 'country/ocean':
+                $op['action'] = 'replace country';
+                break;
+
+            case 'site':
+                // Use Levenshtein for site name cleanup detection
+                $d = levenshtein(
+                    substr($from_val, 0, 255),
+                    substr($to_val, 0, 255)
+                );
+                if ($d <= 5) {
+                    $op['action'] = 'edit site';
+                } else {
+                    $op['action'] = 'replace site';
+                }
+                break;
+
             default:
                 $op['action'] = 'replace ' . $field;
                 break;
@@ -190,12 +268,15 @@ function classify_field_change($field, $from_val, $to_val)
 // between two snapshots. Returns an array of operation arrays.
 //
 // $from_row and $to_row are associative arrays with at least:
-//   bin_uri, identification, identified_by
+//   bin_uri, identification, identified_by, coord, country/ocean, site
 function classify_row_changes($processid, $marker_code, $from_ts, $to_ts, $from_row, $to_row)
 {
     $operations = array();
 
-    $tracked_fields = array('bin_uri', 'identification', 'identified_by');
+    $tracked_fields = array(
+        'bin_uri', 'identification', 'identified_by',
+        'coord', 'country/ocean', 'site'
+    );
 
     foreach ($tracked_fields as $field) {
         $from_val = isset($from_row[$field]) ? $from_row[$field] : null;

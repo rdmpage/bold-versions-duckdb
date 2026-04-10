@@ -79,17 +79,30 @@ $to_ts   = ($argc >= 5) ? $argv[4] : date_from_filename($to_file);
 fwrite(STDERR, "Classifying changes: $from_ts -> $to_ts\n");
 
 // Step 1: Get updated rows (same key, different row_hash).
-// We only need the tracked fields for classification.
+// Fetch all tracked fields (taxonomy + location) for classification.
+// Column order: processid[0], marker_code[1],
+//   from_bin_uri[2], to_bin_uri[3],
+//   from_identification[4], to_identification[5],
+//   from_identified_by[6], to_identified_by[7],
+//   from_coord[8], to_coord[9],
+//   from_country[10], to_country[11],
+//   from_site[12], to_site[13]
 $sql_updated = "
 SELECT
     f.processid,
     f.marker_code,
-    f.bin_uri      AS from_bin_uri,
-    t.bin_uri      AS to_bin_uri,
-    f.identification      AS from_identification,
-    t.identification      AS to_identification,
-    f.identified_by       AS from_identified_by,
-    t.identified_by       AS to_identified_by
+    f.bin_uri           AS from_bin_uri,
+    t.bin_uri           AS to_bin_uri,
+    f.identification    AS from_identification,
+    t.identification    AS to_identification,
+    f.identified_by     AS from_identified_by,
+    t.identified_by     AS to_identified_by,
+    f.coord             AS from_coord,
+    t.coord             AS to_coord,
+    f.\"country/ocean\"   AS from_country,
+    t.\"country/ocean\"   AS to_country,
+    f.site              AS from_site,
+    t.site              AS to_site
 FROM read_parquet('$from_file') f
 JOIN read_parquet('$to_file') t
     USING (processid, marker_code)
@@ -103,7 +116,10 @@ SELECT
     f.marker_code,
     f.bin_uri,
     f.identification,
-    f.identified_by
+    f.identified_by,
+    f.coord,
+    f.\"country/ocean\",
+    f.site
 FROM read_parquet('$from_file') f
 LEFT JOIN read_parquet('$to_file') t
     USING (processid, marker_code)
@@ -117,7 +133,10 @@ SELECT
     t.marker_code,
     t.bin_uri,
     t.identification,
-    t.identified_by
+    t.identified_by,
+    t.coord,
+    t.\"country/ocean\",
+    t.site
 FROM read_parquet('$to_file') t
 LEFT JOIN read_parquet('$from_file') f
     USING (processid, marker_code)
@@ -151,24 +170,27 @@ if ($fh) {
         if ($line === '') continue;
 
         $cols = explode("\t", $line);
-        if (count($cols) < 8) continue;
+        if (count($cols) < 14) continue;
 
         $processid   = $cols[0];
         $marker_code = $cols[1];
 
-        // SQL column order: processid[0], marker_code[1],
-        //   from_bin_uri[2], to_bin_uri[3],
-        //   from_identification[4], to_identification[5],
-        //   from_identified_by[6], to_identified_by[7]
+        // SQL column order — see $sql_updated definition above
         $from_row = array(
             'bin_uri'        => $cols[2],
             'identification' => $cols[4],
             'identified_by'  => $cols[6],
+            'coord'          => $cols[8],
+            'country/ocean'  => $cols[10],
+            'site'           => $cols[12],
         );
         $to_row = array(
             'bin_uri'        => $cols[3],
             'identification' => $cols[5],
             'identified_by'  => $cols[7],
+            'coord'          => $cols[9],
+            'country/ocean'  => $cols[11],
+            'site'           => $cols[13],
         );
 
         $operations = classify_row_changes($processid, $marker_code, $from_ts, $to_ts, $from_row, $to_row);
@@ -196,19 +218,24 @@ if ($fh) {
         if ($line === '') continue;
 
         $cols = explode("\t", $line);
-        if (count($cols) < 5) continue;
+        if (count($cols) < 8) continue;
 
         $processid   = $cols[0];
         $marker_code = $cols[1];
 
+        // Columns: processid, marker_code, bin_uri, identification,
+        //          identified_by, coord, country/ocean, site
         $tracked = array(
             'bin_uri'        => $cols[2],
             'identification' => $cols[3],
             'identified_by'  => $cols[4],
+            'coord'          => $cols[5],
+            'country/ocean'  => $cols[6],
+            'site'           => $cols[7],
         );
 
         foreach ($tracked as $field => $val) {
-            if ($val !== '' && $val !== 'None') {
+            if ($val !== '' && $val !== 'None' && $val !== '[None, None]') {
                 echo "$from_ts\t$to_ts\t$processid\t$marker_code\tdelete $field\t$field\t$val\t\n";
                 $count++;
             }
@@ -229,7 +256,7 @@ if ($fh) {
         if ($line === '') continue;
 
         $cols = explode("\t", $line);
-        if (count($cols) < 5) continue;
+        if (count($cols) < 8) continue;
 
         $processid   = $cols[0];
         $marker_code = $cols[1];
@@ -238,10 +265,13 @@ if ($fh) {
             'bin_uri'        => $cols[2],
             'identification' => $cols[3],
             'identified_by'  => $cols[4],
+            'coord'          => $cols[5],
+            'country/ocean'  => $cols[6],
+            'site'           => $cols[7],
         );
 
         foreach ($tracked as $field => $val) {
-            if ($val !== '' && $val !== 'None') {
+            if ($val !== '' && $val !== 'None' && $val !== '[None, None]') {
                 echo "$from_ts\t$to_ts\t$processid\t$marker_code\tadd $field\t$field\t\t$val\n";
                 $count++;
             }
