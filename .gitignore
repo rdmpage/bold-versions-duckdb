@@ -6,9 +6,10 @@ tmp/
 # Generated output
 results/
 
-# DuckDB databases
+# Databases
 *.duckdb
 *.duckdb.wal
+*.db
 
 # macOS
 .DS_Store
