@@ -1,0 +1,11 @@
+# Large data files
+snapshots/*.tar.gz
+parquet/*.parquet
+tmp/
+
+# DuckDB databases
+*.duckdb
+*.duckdb.wal
+
+# macOS
+.DS_Store
