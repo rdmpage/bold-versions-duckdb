@@ -78,6 +78,62 @@ for f in "$IN_DIR"/*.tar.gz; do
     taxon_rank_val="NULL"
   fi
 
+  # Build unified identification and identification_rank expressions.
+  #
+  # The identification column may be: present and populated, present but
+  # empty, or absent entirely. Same for taxon_name. We use a COALESCE
+  # chain that tries identification, taxon_name, then constructs from
+  # the lowest populated taxonomic rank column.
+  # "None" string values in the TSV are treated as absent via NULLIF.
+
+  # The _from_ranks expressions construct identification/rank from the
+  # taxonomy hierarchy. These are always the same regardless of schema.
+  id_from_ranks="CASE
+      WHEN NULLIF(subspecies, 'None') IS NOT NULL THEN subspecies
+      WHEN NULLIF(species, 'None') IS NOT NULL THEN species
+      WHEN NULLIF(genus, 'None') IS NOT NULL THEN genus
+      WHEN NULLIF(tribe, 'None') IS NOT NULL THEN tribe
+      WHEN NULLIF(subfamily, 'None') IS NOT NULL THEN subfamily
+      WHEN NULLIF(family, 'None') IS NOT NULL THEN family
+      WHEN NULLIF(\"order\", 'None') IS NOT NULL THEN \"order\"
+      WHEN NULLIF(class, 'None') IS NOT NULL THEN class
+      WHEN NULLIF(phylum, 'None') IS NOT NULL THEN phylum
+      WHEN NULLIF(kingdom, 'None') IS NOT NULL THEN kingdom
+      ELSE NULL
+    END"
+
+  rank_from_ranks="CASE
+      WHEN NULLIF(subspecies, 'None') IS NOT NULL THEN 'subspecies'
+      WHEN NULLIF(species, 'None') IS NOT NULL THEN 'species'
+      WHEN NULLIF(genus, 'None') IS NOT NULL THEN 'genus'
+      WHEN NULLIF(tribe, 'None') IS NOT NULL THEN 'tribe'
+      WHEN NULLIF(subfamily, 'None') IS NOT NULL THEN 'subfamily'
+      WHEN NULLIF(family, 'None') IS NOT NULL THEN 'family'
+      WHEN NULLIF(\"order\", 'None') IS NOT NULL THEN 'order'
+      WHEN NULLIF(class, 'None') IS NOT NULL THEN 'class'
+      WHEN NULLIF(phylum, 'None') IS NOT NULL THEN 'phylum'
+      WHEN NULLIF(kingdom, 'None') IS NOT NULL THEN 'kingdom'
+      ELSE NULL
+    END"
+
+  # Build the COALESCE chain based on which columns are available
+  if has_col "identification" && has_col "taxon_name"; then
+    unified_id_val="COALESCE(NULLIF(identification, 'None'), NULLIF(taxon_name, 'None'), $id_from_ranks)"
+    unified_rank_val="COALESCE(NULLIF(identification_rank, 'None'), NULLIF(taxon_rank, 'None'), $rank_from_ranks)"
+  elif has_col "identification"; then
+    unified_id_val="COALESCE(NULLIF(identification, 'None'), $id_from_ranks)"
+    unified_rank_val="COALESCE(NULLIF(identification_rank, 'None'), $rank_from_ranks)"
+  elif has_col "taxon_name"; then
+    unified_id_val="COALESCE(NULLIF(taxon_name, 'None'), $id_from_ranks)"
+    unified_rank_val="COALESCE(NULLIF(taxon_rank, 'None'), $rank_from_ranks)"
+  else
+    unified_id_val="$id_from_ranks"
+    unified_rank_val="$rank_from_ranks"
+  fi
+
+  unified_id_sel="$unified_id_val AS identification"
+  unified_rank_sel="$unified_rank_val AS identification_rank"
+
   if has_col "realm"; then
     realm_sel="realm"
     realm_val="realm"
@@ -125,9 +181,9 @@ for f in "$IN_DIR"/*.tar.gz; do
         species,
         subspecies,
         species_reference,
-        identification,
+        $unified_id_sel,
         identification_method,
-        identification_rank,
+        $unified_rank_sel,
         $taxon_name_sel,
         $taxon_rank_sel,
         identified_by,
@@ -202,9 +258,9 @@ for f in "$IN_DIR"/*.tar.gz; do
           COALESCE(CAST(species AS VARCHAR), ''),
           COALESCE(CAST(subspecies AS VARCHAR), ''),
           COALESCE(CAST(species_reference AS VARCHAR), ''),
-          COALESCE(CAST(identification AS VARCHAR), ''),
+          COALESCE(CAST(($unified_id_val) AS VARCHAR), ''),
           COALESCE(CAST(identification_method AS VARCHAR), ''),
-          COALESCE(CAST(identification_rank AS VARCHAR), ''),
+          COALESCE(CAST(($unified_rank_val) AS VARCHAR), ''),
           COALESCE(CAST($taxon_name_val AS VARCHAR), ''),
           COALESCE(CAST($taxon_rank_val AS VARCHAR), ''),
           COALESCE(CAST(identified_by AS VARCHAR), ''),
